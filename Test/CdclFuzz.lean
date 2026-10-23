@@ -14,8 +14,10 @@ set_option maxHeartbeats 116 in
 def genLit (s : Nat) (nVars : Nat) : Int × Nat :=
   let s1 := cdclFuzz_lcg s
   let s2 := cdclFuzz_lcg s1
-  let v := (s1 % nVars) + 1
-  ((if s2 % 2 == 0 then (v : Int) else -(v : Int)), s2)
+  -- The LCG's low bit repeats after two steps. Using it here made
+  -- every literal in a fixed-length formula have the same polarity.
+  let v := ((s1 >>> 16) % nVars) + 1
+  ((if s2.testBit 16 then -(v : Int) else (v : Int)), s2)
 
 set_option maxHeartbeats 137 in
 /-- Random clause of length `len`. -/
@@ -42,7 +44,7 @@ def genMixed : Nat → Nat → Nat → CNF × Nat
   | s, 0, _ => ([], s)
   | s, k + 1, nv =>
     let s1 := cdclFuzz_lcg s
-    let len := (s1 % 4) + 1
+    let len := ((s1 / 65536) % 4) + 1
     let (cl, s2) := genClause s1 len nv
     let (rest, s3) := genMixed s2 k nv
     (cl :: rest, s3)
@@ -58,7 +60,7 @@ def cdclFuzz_checkSeed (s : Nat) : Bool :=
   | _, _ => false
 
 -- mismatch count over 80 seeds; expect 0
-#eval (List.range 80).foldl (fun n s => if cdclFuzz_checkSeed s then n else n + 1) 0
+#guard (List.range 80).foldl (fun n s => if cdclFuzz_checkSeed s then n else n + 1) 0 == 0
 
 set_option maxHeartbeats 132 in
 /-- Agreement + model check for one seed (larger mixed shape with units:
@@ -71,17 +73,16 @@ def checkSeedBig (s : Nat) : Bool :=
   | _, _ => false
 
 -- mismatch count over 60 seeds; expect 0
-#eval (List.range 60).foldl (fun n s => if checkSeedBig s then n else n + 1) 0
+#guard (List.range 60).foldl (fun n s => if checkSeedBig s then n else n + 1) 0 == 0
 
 set_option maxHeartbeats 195 in
-/-- Every recorded resolution trace validates against the final DB. -/
+/-- Every recorded resolution trace validates against earlier clauses. -/
 def checkTraces (s : Nat) : Bool :=
   let (cnf, _) := genCNF (s + 1) 12 4 3
   let o := Cdcl.cdclSolve cnf 10000
-  let db := cnf ++ (o.traces.map fun (_, _, learnt) => learnt)
-  o.traces.all fun (c, steps, learnt) => Cdcl.checkTrace db c steps learnt
+  Cdcl.checkTraces cnf o.traces
 
-#eval (List.range 80).foldl (fun n s => if checkTraces s then n else n + 1) 0
+#guard (List.range 80).foldl (fun n s => if checkTraces s then n else n + 1) 0 == 0
 -- expect 0
 
 set_option maxHeartbeats 160 in
@@ -89,10 +90,9 @@ set_option maxHeartbeats 160 in
 def checkTracesBig (s : Nat) : Bool :=
   let (cnf, _) := genMixed (s + 1) 30 10
   let o := Cdcl.cdclSolve cnf 20000
-  let db := cnf ++ (o.traces.map fun (_, _, learnt) => learnt)
-  o.traces.all fun (c, steps, learnt) => Cdcl.checkTrace db c steps learnt
+  Cdcl.checkTraces cnf o.traces
 
-#eval (List.range 60).foldl (fun n s => if checkTracesBig s then n else n + 1) 0
+#guard (List.range 60).foldl (fun n s => if checkTracesBig s then n else n + 1) 0 == 0
 -- expect 0
 
 set_option maxHeartbeats 57 in

@@ -39,7 +39,7 @@ public abbrev ResStep := Clause × Lit
 /-- Resolution trace: the conflict clause plus derivation steps. -/
 public abbrev ResTrace := List ResStep
 
-/-- A validated learning event: conflict, steps, and final learnt clause. -/
+/-- A recorded learning event: conflict, steps, and final learnt clause. -/
 public abbrev TraceEntry := Clause × ResTrace × Clause
 
 /-- CDCL output bundle. -/
@@ -50,22 +50,57 @@ public structure CdclOut where
   traces : List TraceEntry
   deriving Repr
 
-/-- Independent trace checker: replay the derivation, verifying every
-parent against the clause database. -/
-public def checkTrace (db : CNF) (conflict : Clause) (steps : ResTrace)
+/-- Preserve the first occurrence of each literal. Short clauses avoid
+hash-table allocation; long clauses avoid quadratic list membership. -/
+@[expose] public def dedupClause (cl : Clause) : Clause := Id.run do
+  if cl.length ≤ 8 then return cl.eraseDups
+  let mut seen : Std.HashSet Lit := ∅
+  let mut out : Clause := []
+  for l in cl do
+    if !seen.contains l then
+      seen := seen.insert l
+      out := l :: out
+  return out.reverse
+
+/-- Watches permute clause literals, and initialization removes zeros
+and duplicates. Compare parents by their normalized clause contents. -/
+def canonicalClause (cl : Clause) : Clause :=
+  (dedupClause (cl.filter (· != 0))).mergeSort (fun a b => decide (a < b))
+
+def clauseDatabase (db : CNF) : Std.HashSet Clause :=
+  db.foldl (fun s cl => s.insert (canonicalClause cl)) ∅
+
+def checkTraceWith (db : Std.HashSet Clause) (conflict : Clause) (steps : ResTrace)
     (learnt : Clause) : Bool :=
-  if !(db.contains conflict) then false
+  if !(db.contains (canonicalClause conflict)) then false
   else match go conflict steps with
-    | some final => final == learnt
+    | some final => canonicalClause final == canonicalClause learnt
     | none => false
 where
   go : Clause → ResTrace → Option Clause
     | cur, [] => some cur
     | cur, (r, l) :: rest =>
-      if !(db.contains r) then none
+      if l == 0 || !(db.contains (canonicalClause r)) then none
       else if !(cur.contains l) then none
       else if !(r.contains (-l)) then none
       else go (Watch.wresolve cur r l) rest
+
+/-- Replay a resolution derivation against the given database.
+This checks one learning event, not a complete UNSAT certificate. -/
+public def checkTrace (db : CNF) (conflict : Clause) (steps : ResTrace)
+    (learnt : Clause) : Bool :=
+  checkTraceWith (clauseDatabase db) conflict steps learnt
+
+/-- Check learning events chronologically. Only input clauses and earlier
+validated learnt clauses may be parents; future/self references fail. -/
+public def checkTraces (db : CNF) (events : List TraceEntry) : Bool :=
+  go (clauseDatabase db) events
+where
+  go (db : Std.HashSet Clause) : List TraceEntry → Bool
+    | [] => true
+    | (conflict, steps, learnt) :: rest =>
+      checkTraceWith db conflict steps learnt &&
+        go (db.insert (canonicalClause learnt)) rest
 
 /-- Top-level CDCL solver: result, learned-clause count, restart count,
 and resolution traces for every learnt clause. Duplicate literals are
@@ -78,7 +113,7 @@ given SAT variables (the grid cells' one-hot bits); other callers
 keep the default. -/
 @[expose] public def cdclSolve (cnf : CNF) (fuel : Nat := 10000) (restartBase : Nat := 100)
     (branch : Std.HashSet Nat := ∅) : CdclOut :=
-  let cnf := cnf.map (·.eraseDups)
+  let cnf := cnf.map dedupClause
   match Watch.mkWS cnf branch with
   | none =>
     { result := some .unsat, learnt := 0, restarts := 0, traces := [] }

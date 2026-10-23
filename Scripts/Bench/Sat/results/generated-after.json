@@ -1,0 +1,28 @@
+{
+  "units": "microseconds",
+  "results": [
+    {
+      "case": "coloring-odd-wheel",
+      "microseconds": [
+        344,
+        164,
+        167,
+        171
+      ],
+      "warm_median_us": 167
+    },
+    {
+      "case": "sudoku-inkala",
+      "microseconds": [
+        30625,
+        14767,
+        14015,
+        13678
+      ],
+      "warm_median_us": 14015
+    }
+  ],
+  "lean": "4.34.0",
+  "cpu": "AMD EPYC-Genoa, x86-64",
+  "protocol": "Native runs; first trial excluded from median; sequential measurements."
+}

@@ -1,0 +1,9 @@
+{
+  "runs": 200000,
+  "formulas": 20000,
+  "incorrect_verdicts": 0,
+  "low_fuel_unknown": 53960,
+  "unknown_at_fuel_1000": 0,
+  "valid_learning_events": 5100,
+  "benchmark_cases": 8
+}

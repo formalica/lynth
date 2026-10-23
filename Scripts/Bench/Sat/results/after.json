@@ -1,0 +1,128 @@
+{
+  "fuel": 1000000,
+  "results": [
+    {
+      "case": "units-16000",
+      "variables": 16000,
+      "clauses": 16000,
+      "verdict": "SAT",
+      "learnt": 0,
+      "restarts": 0,
+      "milliseconds": [
+        8.94,
+        8.276,
+        9.35,
+        8.687
+      ],
+      "warm_median_ms": 8.687
+    },
+    {
+      "case": "fanout-16000",
+      "variables": 16001,
+      "clauses": 16000,
+      "verdict": "SAT",
+      "learnt": 0,
+      "restarts": 0,
+      "milliseconds": [
+        15.918,
+        15.399,
+        16.435,
+        16.607
+      ],
+      "warm_median_ms": 16.435
+    },
+    {
+      "case": "chain-16000",
+      "variables": 16000,
+      "clauses": 16000,
+      "verdict": "SAT",
+      "learnt": 0,
+      "restarts": 0,
+      "milliseconds": [
+        27.552,
+        15.232,
+        21.545,
+        17.961
+      ],
+      "warm_median_ms": 17.961
+    },
+    {
+      "case": "long-16000",
+      "variables": 16000,
+      "clauses": 1,
+      "verdict": "SAT",
+      "learnt": 0,
+      "restarts": 0,
+      "milliseconds": [
+        14.126,
+        12.011,
+        8.16,
+        9.614
+      ],
+      "warm_median_ms": 9.614
+    },
+    {
+      "case": "php-7-6",
+      "variables": 42,
+      "clauses": 133,
+      "verdict": "UNSAT",
+      "learnt": 625,
+      "restarts": 2,
+      "milliseconds": [
+        22.943,
+        20.369,
+        19.968,
+        20.01
+      ],
+      "warm_median_ms": 20.01
+    },
+    {
+      "case": "php-8-7",
+      "variables": 56,
+      "clauses": 204,
+      "verdict": "UNSAT",
+      "learnt": 4446,
+      "restarts": 5,
+      "milliseconds": [
+        458.882,
+        509.343,
+        481.252,
+        496.204
+      ],
+      "warm_median_ms": 496.204
+    },
+    {
+      "case": "sudoku9",
+      "variables": 729,
+      "clauses": 12018,
+      "verdict": "SAT",
+      "learnt": 0,
+      "restarts": 0,
+      "milliseconds": [
+        5.43,
+        4.937,
+        5.268,
+        4.446
+      ],
+      "warm_median_ms": 4.937
+    },
+    {
+      "case": "sudoku9-hard",
+      "variables": 729,
+      "clauses": 12009,
+      "verdict": "SAT",
+      "learnt": 29,
+      "restarts": 0,
+      "milliseconds": [
+        15.429,
+        16.307,
+        10.46,
+        12.818
+      ],
+      "warm_median_ms": 12.818
+    }
+  ],
+  "lean": "4.34.0",
+  "cpu": "AMD EPYC-Genoa, x86-64",
+  "protocol": "Native runs; first trial excluded from median; sequential measurements."
+}

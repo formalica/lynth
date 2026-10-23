@@ -3,7 +3,6 @@ module
 public import Init.Control.Basic
 public import Init.Core
 public import Init.Data.Array.Basic
-public import Init.Data.Array.QSort.Basic
 public import Init.Data.Array.Set
 public import Init.Data.Hashable
 public import Init.Data.Int.Basic
@@ -20,7 +19,6 @@ public import Lynth.Sat.Solver
 public import Lynth.Sat.Syntax
 import all Lynth.Sat.Syntax
 import all Lynth.Sat.Solver
-import Batteries.Lean.HashSet
 
 /-!
 Watched-literal CDCL core: a native Lean 4 port of CreuSAT's propagation
@@ -36,8 +34,7 @@ Deliberate differences from CreuSAT:
 - fuel-bounded driver (termination by construction, per SPEC);
 - first-UIP learning with resolution traces (our `Cdcl` reconstruction
   story: every learnt clause carries a checker-validated derivation);
-- a final `checkSat` gate on every SAT answer (defense in depth —
-  solver answers become proofs).
+- a final `checkSat` gate on every SAT answer.
 
 Soundness split (unchanged): search untrusted, verdicts proved.
 Differential fuzz against `Solver.dpll` must stay at 0 mismatches, and
@@ -59,13 +56,14 @@ public structure WClause where
   search : Nat := 2
   deriving Inhabited, Repr
 
-/-- Solver state. All arrays, threaded linearly for in-place updates.
+/-- Solver state. Arrays are threaded linearly for in-place updates;
+assignment phases use a packed byte buffer.
 `assign` uses CreuSAT's phase-saving encoding per variable: `0` false,
 `1` true, `2`/`3` unset (saving false/true); unset ⟺ value `≥ 2`. -/
 public structure WS where
   clauses : Array WClause
   watches : Array (Array Watcher)
-  assign : Array Nat
+  assign : ByteArray
   alevel : Array Nat
   reason : Array (Option Nat)
   tpos : Array Nat
@@ -112,11 +110,16 @@ public structure WS where
 
 /-- Literal evaluators. -/
 @[expose] public def litSat (s : WS) (l : Int) : Bool :=
-  litVal s l == some true
+  let v := l.natAbs
+  v != 0 && v - 1 < s.assign.size &&
+    s.assign[v - 1]! == (if 0 < l then 1 else 0)
 @[expose] public def litUnsat (s : WS) (l : Int) : Bool :=
-  litVal s l == some false
+  let v := l.natAbs
+  v != 0 && v - 1 < s.assign.size &&
+    s.assign[v - 1]! == (if 0 < l then 0 else 1)
 @[expose] public def litUnset (s : WS) (l : Int) : Bool :=
-  (litVal s l).isNone
+  let v := l.natAbs
+  v == 0 || s.assign.size ≤ v - 1 || 2 ≤ s.assign[v - 1]!
 
 /-- Level of an assigned variable (0 for unassigned). -/
 @[expose] public def levelOf (s : WS) (v : Nat) : Nat :=
@@ -134,17 +137,24 @@ public structure WS where
 
 /-- Swap two positions of a clause's literal array. -/
 @[expose] public def swapLits (a : Array Int) (i j : Nat) : Array Int :=
-  if i < a.size && j < a.size then
-    let x := a[i]!
-    let y := a[j]!
-    (a.setIfInBounds i y).setIfInBounds j x
-  else a
+  a.swapIfInBounds i j
 
 /-- Sort by key, breaking ties by variable id. The tie-breaker matters:
-occurrence counts have many equal keys, which otherwise make the quicksort
-partition badly. This also makes initialization order deterministic. -/
+occurrence counts have many equal keys. Merge sort also bounds the cost
+on nearly sorted counts, where quicksort can still partition badly. -/
 @[expose] public def isortBy (a : Array (Nat × Nat)) : Array (Nat × Nat) :=
-  Array.qsort a (fun x y => decide (x.1 < y.1 ∨ (x.1 = y.1 ∧ x.2 < y.2)))
+  if a.size ≤ 1 then a
+  else
+    let xs := a.toList
+    -- Uniform occurrence counts are already in variable-id order.
+    -- Avoid sorting that common case without sacrificing the worst case.
+    if ordered xs then a else (xs.mergeSort less).toArray
+where
+  less (x y : Nat × Nat) : Bool :=
+    decide (x.1 < y.1 ∨ (x.1 = y.1 ∧ x.2 < y.2))
+  ordered : List (Nat × Nat) → Bool
+    | [] | [_] => true
+    | x :: y :: rest => !(less y x) && ordered (y :: rest)
 
 /-- Last-assigned variable among `vars` (trail-position order). -/
 @[expose] public def lastAssignedW (s : WS) (vars : List Nat) : Option Nat :=
@@ -163,7 +173,7 @@ every call site; the driver treats it as fuel-out, never as UNSAT). -/
   else if isSet s v then (s, decide (savedPhase s v == (0 < l)))
   else
     let b := if 0 < l then 1 else 0
-    let s := { s with assign := s.assign.setIfInBounds (v - 1) b }
+    let s := { s with assign := s.assign.set! (v - 1) b }
     let s := { s with alevel := s.alevel.setIfInBounds (v - 1) level }
     let s := { s with reason := s.reason.setIfInBounds (v - 1) reason }
     let s := { s with tpos := s.tpos.setIfInBounds (v - 1) s.trail.size }
@@ -180,7 +190,8 @@ every call site; the driver treats it as fuel-out, never as UNSAT). -/
     let v := l.natAbs
     let s := { s with trail := s.trail.pop }
     let s := { s with tlevel := s.tlevel.pop }
-    let s := { s with assign := if v == 0 || s.assign.size ≤ v - 1 then s.assign else s.assign.setIfInBounds (v - 1) (s.assign[v - 1]! + 2) }
+    let s := { s with assign := if v == 0 || s.assign.size ≤ v - 1 then s.assign
+      else s.assign.set! (v - 1) (s.assign[v - 1]! + 2) }
     let s := { s with tpos := if v == 0 || s.tpos.size ≤ v - 1 then s.tpos else s.tpos.setIfInBounds (v - 1) s.nvars }
     (s, v)
 
@@ -188,7 +199,7 @@ every call site; the driver treats it as fuel-out, never as UNSAT). -/
 clamp the propagation queue, resume VMTF search at the most recently
 touched variable. -/
 @[expose] public def backjump (s : WS) (blvl : Nat) : WS :=
-  go s s.nvars 0
+  go s s.nvars s.nvars
 where
   go (s : WS) : Nat → Nat → WS
     | 0, best => { s with clevel := blvl, qhead := Nat.min s.qhead s.trail.size, vsearch := if best == s.nvars then s.vsearch else best }
@@ -226,9 +237,9 @@ where
 to front (CreuSAT `increment_and_move`). -/
 @[expose] public def bumpVmtf (s : WS) (vars : List Nat) : WS :=
   let pairs := vars.toArray.map fun v =>
-    (v, if v == 0 || s.vts.size ≤ v - 1 then 0 else s.vts[v - 1]!)
+    (if v == 0 || s.vts.size ≤ v - 1 then 0 else s.vts[v - 1]!, v)
   let sorted := isortBy pairs
-  sorted.foldl (fun s (v, _) => if v == 0 then s else moveToFront s (v - 1)) s
+  sorted.foldl (fun s (_, v) => if v == 0 then s else moveToFront s (v - 1)) s
 
 /-- VMTF decision: first unset variable from the search cursor
 (CreuSAT `get_next`), with full rescan fallback. When `branch` is
@@ -303,10 +314,11 @@ public inductive VisitRes where
       | (s', some _) =>
         -- re-home the watcher under the new watched literal (at [0])
         let newLit := s'.clauses[w.cref]!.lits[0]!
-        let wl := s'.watches[wi]!
-        let wl' := (wl.setIfInBounds j wl.back!).pop
-        let nl := s'.watches.getD (widx (-newLit)) #[]
-        let w' := (s'.watches.setIfInBounds wi wl').setIfInBounds (widx (-newLit)) (nl.push w)
+        -- `modify` detaches the inner array before updating it. Reading
+        -- an inner array and then setting it back keeps it shared and
+        -- copies the whole watch list on every relocation.
+        let w' := s'.watches.modify wi fun wl => (wl.setIfInBounds j wl.back!).pop
+        let w' := w'.modify (widx (-newLit)) (·.push w)
         ({ s' with watches := w' }, .stay)
       | (s', none) =>
         let c' := s'.clauses[w.cref]!
@@ -321,8 +333,8 @@ public inductive VisitRes where
             | (s'', false) => (s'', .conflict w.cref)
         else if litUnset s' b1 then
           -- unit: swap to position 0 (convention) and propagate
-          let c'' : WClause := { lits := swapLits c'.lits 0 1, search := c'.search }
-          let s'' := { s' with clauses := s'.clauses.setIfInBounds w.cref c'' }
+          let s'' := { s' with clauses := s'.clauses.modify w.cref fun c =>
+            { c with lits := swapLits c.lits 0 1 } }
           match enqLit s'' b1 (some w.cref) s''.clevel with
           | (s''', true) => (s''', .adv)
           | (s''', false) => (s''', .conflict w.cref)
@@ -346,11 +358,11 @@ where
   The currently-false watched literal is `¬p` (same var as `p`):
   if it sits at 0, one swap; else rotate through 1. -/
   moveWatch (s : WS) (cref : Nat) (p : Int) (k : Nat) : WS :=
-    let c := s.clauses[cref]!
-    let lits :=
-      if c.lits[0]!.natAbs == p.natAbs then swapLits c.lits k 0
-      else swapLits (swapLits c.lits k 1) 1 0
-    { s with clauses := s.clauses.setIfInBounds cref { lits := lits, search := k } }
+    { s with clauses := s.clauses.modify cref fun c =>
+      let lits :=
+        if c.lits[0]!.natAbs == p.natAbs then swapLits c.lits k 0
+        else swapLits (swapLits c.lits k 1) 1 0
+      { lits := lits, search := k } }
 
 /-- Propagation outcome. `stuck` means fuel ran out with units
 possibly pending (must not be read as a model). -/
@@ -419,10 +431,8 @@ SAT variables; see `WS.branch`. -/
       if 1 < c.lits.size then
         let l0 := c.lits[0]!
         let l1 := c.lits[1]!
-        watches := watches.setIfInBounds (widx (-l0))
-          ((watches.getD (widx (-l0)) #[]).push { cref, blocker := l1 })
-        watches := watches.setIfInBounds (widx (-l1))
-          ((watches.getD (widx (-l1)) #[]).push { cref, blocker := l0 })
+        watches := watches.modify (widx (-l0)) (·.push { cref, blocker := l1 })
+        watches := watches.modify (widx (-l1)) (·.push { cref, blocker := l0 })
     let order := initOrder (clauses.map (·.lits)) nvars
     let mut vnext := Array.replicate nvars nvars
     let mut vprev := Array.replicate nvars nvars
@@ -436,7 +446,7 @@ SAT variables; see `WS.branch`. -/
         (if rank + 1 < order.size then order[rank + 1]! else nvars)
     let vstart := if order.isEmpty then nvars else order[0]!
     let mut s : WS :=
-      { clauses := clauses, watches := watches, assign := Array.replicate nvars 2, alevel := Array.replicate nvars 0, reason := Array.replicate nvars none, tpos := Array.replicate nvars nvars, trail := #[], tlevel := #[], qhead := 0, clevel := 0, vnext := vnext, vprev := vprev, vts := vts, vstart := vstart, vsearch := vstart, vtick := nvars + 1, nvars := nvars, branch := branch }
+      { clauses := clauses, watches := watches, assign := ByteArray.mk (Array.replicate nvars 2), alevel := Array.replicate nvars 0, reason := Array.replicate nvars none, tpos := Array.replicate nvars nvars, trail := #[], tlevel := #[], qhead := 0, clevel := 0, vnext := vnext, vprev := vprev, vts := vts, vstart := vstart, vsearch := vstart, vtick := nvars + 1, nvars := nvars, branch := branch }
     -- enqueue unit clauses at level 0
     match enqUnits s (List.range clauses.size) with
     | none => none
@@ -465,8 +475,9 @@ re-validates resolution derivations). -/
     let seen : Std.HashSet Lit := c'.foldl (fun s m => s.insert m) ∅
     c' ++ r'.filter fun m => !seen.contains m
 
-/-- First-UIP conflict analysis over array state (same algorithm as the
-old `analyzeT`, same trace format). -/
+/-- First-UIP conflict analysis. Exhaustion returns a valid intermediate
+resolvent, which need not be asserting. The driver checks that condition
+before using the result for propagation. -/
 @[expose] public def analyzeW (s : WS) (conflict : Clause) (level fuel : Nat) :
     Clause × List (Clause × Lit) :=
   go conflict [] fuel
@@ -492,6 +503,29 @@ where
   let rest := learnt.filter fun l => levelOf s (varOf l) != level
   rest.foldl (fun m l => Nat.max m (levelOf s (varOf l))) 0
 
+/-- Validate and order an asserting clause: the unique current-level
+literal goes first, a highest-level remaining literal second. A partial
+analysis must never manufacture an implication after backjumping. -/
+@[expose] public def prepareLearnt (s : WS) (learnt : Clause) : Option (Clause × Nat) := Id.run do
+  let mut asserting : Option Int := none
+  let mut rest : Array Int := #[]
+  let mut backLevel := 0
+  let mut second := 0
+  for l in learnt do
+    if !(litUnsat s l) then return none
+    let level := levelOf s (varOf l)
+    if level == s.clevel then
+      if asserting.isSome then return none
+      asserting := some l
+    else
+      if s.clevel ≤ level then return none
+      if backLevel < level then
+        backLevel := level
+        second := rest.size
+      rest := rest.push l
+  let some l := asserting | return none
+  return some (l :: (swapLits rest 0 second).toList, backLevel)
+
 /-- A clause is useless if tautological (hash-set membership:
 linear instead of quadratic). -/
 @[expose] public def isTautW (cl : Clause) : Bool :=
@@ -500,9 +534,10 @@ linear instead of quadratic). -/
     let seen : Std.HashSet Lit := cl.foldl (fun s m => s.insert m) ∅
     cl.any fun l => seen.contains (-l)
 
-/-- Geometric restart limit (kept from the previous engine). -/
+/-- Geometric restart limit. A zero base uses the minimum interval;
+otherwise every decision would immediately restart without propagation. -/
 @[expose] public def restartLimitW (base idx : Nat) : Nat :=
-  base * 2 ^ Nat.min idx 8
+  (Nat.max base 1) * 2 ^ Nat.min idx 8
 
 /-- Driver output (mirrors `CdclOut`; packed by `Cdcl.cdclSolve`). -/
 public structure WOut where
@@ -533,38 +568,34 @@ public structure WOut where
           if learntCl.isEmpty then
             -- empty resolvent = genuine contradiction
             { result := some .unsat, learnt, restarts := rIdx, traces := acc }
-          else if isTautW learntCl then
-            let s'' := bumpVmtf s' (conflict.map varOf)
-            let blvl := Nat.min (backjumpLevelW s'' learntCl s''.clevel) (s''.clevel - 1)
-            wcdcl (backjump s'' blvl) f learnt (confTotal + 1)
-              rIdx (sinceR + 1) rBase acc
-          else
+          else match prepareLearnt s' learntCl with
+          | none =>
+            -- Analysis may have exhausted its own budget while the
+            -- outer search still has fuel. This is unknown, not UNSAT.
+            { result := none, learnt, restarts := rIdx, traces := acc }
+          | some (learntCl, blvl) =>
             let nc := s'.clauses.size
             let arr := learntCl.toArray
             let s'' := { s' with clauses := s'.clauses.push { lits := arr, search := 2 } }
             let s'' := bumpVmtf s'' (learntCl.map varOf)
-            -- watch the first two literals (unit clause: no watchers)
+            -- Watch the asserting literal and the highest other level.
             let s'' := match arr[0]?, arr[1]? with
               | some l0, some l1 =>
-                let w0 := s''.watches.getD (widx (-l0)) #[]
-                let w1 := s''.watches.getD (widx (-l1)) #[]
-                let w' := (s''.watches.setIfInBounds (widx (-l0)) (w0.push { cref := nc, blocker := l1 })).setIfInBounds (widx (-l1)) (w1.push { cref := nc, blocker := l0 })
+                let w' := s''.watches.modify (widx (-l0))
+                  (·.push { cref := nc, blocker := l1 })
+                let w' := w'.modify (widx (-l1))
+                  (·.push { cref := nc, blocker := l0 })
                 { s'' with watches := w' }
               | _, _ => s''
-            let blvl := Nat.min (backjumpLevelW s'' learntCl s''.clevel) (s''.clevel - 1)
-            -- asserting literal: the (unique) current-level literal,
-            -- identified BEFORE backjump erases levels
-            let asrt := learntCl.find? fun l =>
-              levelOf s'' (varOf l) == s''.clevel
             let s3 := backjump s'' blvl
-            -- enqueue it (unset by construction: its level exceeds
-            -- `blvl`); skip defensively if assigned (progress still
-            -- holds: the falsified learnt re-conflicts lower)
-            let s3 := match asrt with
-              | some l =>
-                if litUnset s3 l then (enqLit s3 l (some nc) s3.clevel).1
-                else s3
-              | none => s3
+            let asrt := arr[0]!
+            if !(litUnset s3 asrt) || !(learntCl.tail.all (litUnsat s3)) then
+              { result := none, learnt, restarts := rIdx, traces := acc }
+            else
+            let (s3, ok) := enqLit s3 asrt (some nc) s3.clevel
+            if !ok then
+              { result := none, learnt, restarts := rIdx, traces := acc }
+            else
             wcdcl s3 f (learnt + 1) (confTotal + 1)
               -- prepend (constant time): `wsolve` reverses once, so the
               -- visible order stays chronological without the

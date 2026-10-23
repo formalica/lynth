@@ -1,0 +1,53 @@
+{
+  "units": "microseconds",
+  "results": [
+    {
+      "case": "Int",
+      "microseconds": [
+        12253,
+        11607,
+        8301
+      ],
+      "warm_median_us": 9954.0
+    },
+    {
+      "case": "Int64",
+      "microseconds": [
+        27464,
+        22569,
+        24898
+      ],
+      "warm_median_us": 23733.5
+    },
+    {
+      "case": "Int32",
+      "microseconds": [
+        8302,
+        7649,
+        7739
+      ],
+      "warm_median_us": 7694.0
+    },
+    {
+      "case": "phaseNat",
+      "microseconds": [
+        12117,
+        7249,
+        8751
+      ],
+      "warm_median_us": 8000.0
+    },
+    {
+      "case": "phaseByte",
+      "microseconds": [
+        12649,
+        7211,
+        12009
+      ],
+      "warm_median_us": 9610.0
+    }
+  ],
+  "lean": "4.34.0",
+  "cpu": "AMD EPYC-Genoa, x86-64",
+  "protocol": "Native runs; first trial excluded from median; sequential measurements."
+}

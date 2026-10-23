@@ -32,12 +32,13 @@ of the search with restarts) is long and hard: CreuSAT itself is
 imperative code verified via Hoare-logic assertions and invariants
 (https://github.com/sarsko/CreuSAT), and our Lean proof will follow the
 same invariant structure. Until that proof lands, correctness is
-postulated by the single temporary axiom `cdcl_correct` below, from
-which exactly the two theorems `cdcl_sound` and `cdcl_complete` are
-derived. **Nothing else may use the axiom** (enforced by inspection:
-`cdcl_correct` must appear only in the two proofs below).
+postulated by the temporary axioms `cdcl_correct` (reported answers)
+and `cdcl_fuel_suffices` (eventual decision) below. The public total
+solver's guarantees still depend on these assumptions. Regression tests
+exercise incomplete analysis, restart progress, and model checking;
+they do not replace a proof of the solver invariants.
 
-Why the axiom as stated is the right (true) statement:
+The intended proof obligations are:
 
 - Soundness: `cdclSolve` gates every SAT answer through `checkSat`
   (`Lynth.Sat.Cdcl.cdclSolve`, "defense in depth"), and duplicate
@@ -47,9 +48,11 @@ Why the axiom as stated is the right (true) statement:
   from a clause preserves (un)satisfiability; an emptied clause is
   reported UNSAT, which is correct). So a reported model genuinely
   satisfies the *original* `cnf`.
-- Completeness: `mkWS` answers `none` (immediate UNSAT) only when some
-  clause is empty after sanitization, i.e. only for genuinely
-  unsatisfiable inputs. Branch restriction (`branch`) only *orders*
+- UNSAT soundness: `mkWS` answers `none` only for an empty sanitized
+  clause or opposing units. Propagation and learning must preserve
+  the remaining satisfiability invariant. The driver checks that an
+  analyzed clause is asserting before propagating it after a backjump.
+  Branch restriction (`branch`) only *orders*
   decisions: `getNext` falls back to an unrestricted pass
   (`Lynth.Sat.Watch.getNext`, "so models stay complete"), so no
   satisfying assignment is ever cut off, whatever `branch` holds.
@@ -61,8 +64,7 @@ namespace Lynth.Sat
 /-- TEMPORARY AXIOM — solver correctness (soundness + completeness).
 To be proven from the `Watch` implementation (CreuSAT invariant
 structure) once the campaign allows; until then every verified-solver
-proof bottoms out here. See the module doc for why this statement is
-true of the implementation. -/
+proof bottoms out here. The invariant proof remains to be supplied. -/
 axiom cdcl_correct (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) :
   (∀ m : Assignment,
@@ -89,14 +91,15 @@ theorem cdcl_complete (cnf : CNF) (fuel restartBase : Nat)
 
 /-- Doubling schedule: one exact solver run per level, no clause
 sharing between levels (geometric re-solving costs ≈2× the final
-run; sharing learned clauses is a later optimization). Level `0`
-runs at the base fuel, level `k + 1` at `fuel * 2 ^ (k + 1)`.
+run; sharing learned clauses is a later optimization). The base fuel
+is at least one: doubling zero could never decide even a unit clause.
+Level `k` runs at `max fuel 1 * 2 ^ k`.
 Total (structural match, no recursion). -/
 @[expose] public def cdclLoop (cnf : CNF) (fuel restartBase : Nat) (branch : Std.HashSet Nat) :
     Nat → Option SatResult
-  | 0 => (Cdcl.cdclSolve cnf fuel restartBase branch).result
+  | 0 => (Cdcl.cdclSolve cnf (Nat.max fuel 1) restartBase branch).result
   | n + 1 =>
-    (Cdcl.cdclSolve cnf (fuel * 2 ^ (n + 1)) restartBase branch).result
+    (Cdcl.cdclSolve cnf (Nat.max fuel 1 * 2 ^ (n + 1)) restartBase branch).result
 
 /-- TEMPORARY AXIOM #2 — fuel sufficiency, uniform over all CNFs.
 Finite search space plus complete search imply some doubling level
@@ -106,17 +109,36 @@ axiom cdcl_fuel_suffices (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) :
     ∃ caps, (cdclLoop cnf fuel restartBase branch caps) ≠ none
 
-/-- Total solver: first deciding doubling level (the existence proof
-is erased at runtime, so evaluation just runs levels `0, 1, 2, …`
-until one decides — which happens in practice by the mathematical
-fact behind axiom #2), then its answer. There is no unknown case:
-the `none` branch is contradictory by `Nat.find_spec`. -/
+/-- Return the first successful result, together with its originating
+step. The search bound occurs only in proofs and is erased at runtime:
+each step runs once, and the successful value is returned directly.
+This supporting definition is exposed for generated solver functions. -/
+@[expose, specialize] public def firstSome {α : Type} (step : Nat → Option α)
+    (hex : ∃ n, step n ≠ none) : { x : α // ∃ n, step n = some x } :=
+  go 0 (Nat.zero_le _)
+where
+  @[specialize] go (n : Nat) (hn : n ≤ Nat.find hex) : { x : α // ∃ n, step n = some x } :=
+    match h : step n with
+    | some x => ⟨x, n, h⟩
+    | none => go (n + 1) (by
+        have hne : n ≠ Nat.find hex := by
+          intro heq
+          exact (Nat.find_spec hex) (heq ▸ h)
+        omega)
+  termination_by Nat.find hex - n
+  decreasing_by
+    have hne : n ≠ Nat.find hex := by
+      intro heq
+      exact (Nat.find_spec hex) (heq ▸ h)
+    omega
+
+/-- Total solver: return the first deciding doubling level's answer.
+The existence assumption is erased at runtime. Unlike finding a level
+with `Nat.find` and then rerunning it, this retains the deciding result. -/
 @[expose] public def solveTotal (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) : SatResult :=
-  match ho : (cdclLoop cnf fuel restartBase branch
-      (Nat.find (show ∃ caps, cdclLoop cnf fuel restartBase branch caps ≠ none from by exact cdcl_fuel_suffices cnf fuel restartBase branch))) with
-  | some r => r
-  | none => absurd ho (by exact Nat.find_spec (cdcl_fuel_suffices cnf fuel restartBase branch))
+  (firstSome (cdclLoop cnf fuel restartBase branch)
+    (by exact cdcl_fuel_suffices cnf fuel restartBase branch)).val
 
 /-- Loop soundness at any level (every level is one exact solver run,
 so this is just axiom #1 after casing the level). -/
@@ -127,10 +149,10 @@ theorem cdclLoop_sound (cnf : CNF) (fuel restartBase : Nat)
     checkSat cnf m = true := by
   cases caps with
   | zero =>
-    exact (cdcl_correct cnf fuel restartBase branch).1 m
+    exact (cdcl_correct cnf (Nat.max fuel 1) restartBase branch).1 m
       (by simpa [cdclLoop] using h)
   | succ k =>
-    exact (cdcl_correct cnf (fuel * 2 ^ (k + 1)) restartBase branch).1 m
+    exact (cdcl_correct cnf (Nat.max fuel 1 * 2 ^ (k + 1)) restartBase branch).1 m
       (by simpa [cdclLoop] using h)
 
 /-- Loop completeness at any level. -/
@@ -141,63 +163,36 @@ theorem cdclLoop_complete (cnf : CNF) (fuel restartBase : Nat)
     checkSat cnf a = false := by
   cases caps with
   | zero =>
-    exact (cdcl_correct cnf fuel restartBase branch).2
+    exact (cdcl_correct cnf (Nat.max fuel 1) restartBase branch).2
       (by simpa [cdclLoop] using h) a
   | succ k =>
-    exact (cdcl_correct cnf (fuel * 2 ^ (k + 1)) restartBase branch).2
+    exact (cdcl_correct cnf (Nat.max fuel 1 * 2 ^ (k + 1)) restartBase branch).2
       (by simpa [cdclLoop] using h) a
 
-/-- Characterization: unfolding the total solver at a decided loop
-outcome. Proved by reverting the equation (so `generalize` covers
-goal and hypothesis together), generalizing the closed loop call to
-a variable, and substituting. -/
-theorem solveTotal_eq_of_loop (cnf : CNF) (fuel restartBase : Nat)
-    (branch : Std.HashSet Nat) (r : SatResult)
-    (hR : (cdclLoop cnf fuel restartBase branch
-      (Nat.find (cdcl_fuel_suffices cnf fuel restartBase branch)))
-      = some r) :
-    solveTotal cnf fuel restartBase branch = r := by
-  unfold solveTotal
-  split <;> simp_all
+/-- The total answer was returned by an actual fueled solver run. -/
+theorem solveTotal_result (cnf : CNF) (fuel restartBase : Nat)
+    (branch : Std.HashSet Nat) :
+    ∃ caps, cdclLoop cnf fuel restartBase branch caps =
+      some (solveTotal cnf fuel restartBase branch) :=
+  (firstSome (cdclLoop cnf fuel restartBase branch)
+    (cdcl_fuel_suffices cnf fuel restartBase branch)).property
 
-/-- Total-solver soundness: a reported model satisfies the input.
-Cases the deciding loop outcome (reusing its equation); the absurd
-branches are contradictory by constructor discrimination or by
-fuel sufficiency. -/
+/-- Total-solver soundness: a reported model satisfies the input. -/
 public theorem solveTotal_sound (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) (m : Assignment)
     (h : solveTotal cnf fuel restartBase branch = .sat m) :
     checkSat cnf m = true := by
-  match hR : (cdclLoop cnf fuel restartBase branch
-      (Nat.find (cdcl_fuel_suffices cnf fuel restartBase branch))) with
-  | some (.sat m') =>
-    have hS := solveTotal_eq_of_loop cnf fuel restartBase branch _ hR
-    rw [hS] at h
-    cases h
-    exact cdclLoop_sound cnf fuel restartBase branch _ _ hR
-  | some .unsat =>
-    have hS := solveTotal_eq_of_loop cnf fuel restartBase branch _ hR
-    rw [hS] at h
-    nomatch h
-  | none =>
-    exact ((Nat.find_spec
-      (cdcl_fuel_suffices cnf fuel restartBase branch)) hR).elim
+  obtain ⟨caps, hR⟩ := solveTotal_result cnf fuel restartBase branch
+  rw [h] at hR
+  exact cdclLoop_sound cnf fuel restartBase branch caps m hR
 
 /-- Total-solver completeness: `unsat` means unsatisfiable. -/
 public theorem solveTotal_complete (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) (a : Assignment)
     (h : solveTotal cnf fuel restartBase branch = .unsat) :
     checkSat cnf a = false := by
-  match hR : (cdclLoop cnf fuel restartBase branch
-      (Nat.find (cdcl_fuel_suffices cnf fuel restartBase branch))) with
-  | some (.sat m') =>
-    have hS := solveTotal_eq_of_loop cnf fuel restartBase branch _ hR
-    rw [hS] at h
-    nomatch h
-  | some .unsat =>
-    exact cdclLoop_complete cnf fuel restartBase branch _ hR a
-  | none =>
-    exact ((Nat.find_spec
-      (cdcl_fuel_suffices cnf fuel restartBase branch)) hR).elim
+  obtain ⟨caps, hR⟩ := solveTotal_result cnf fuel restartBase branch
+  rw [h] at hR
+  exact cdclLoop_complete cnf fuel restartBase branch caps hR a
 
 end Lynth.Sat
