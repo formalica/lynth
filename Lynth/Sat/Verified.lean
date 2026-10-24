@@ -12,6 +12,7 @@ public import Lynth.Sat.Syntax
 import Lean
 import all Lynth.Sat.Cdcl
 import Mathlib.Data.Nat.Find
+import all Lynth.Sat.Proof.Correctness
 
 /-!
 Verified SAT-solver interface: soundness and completeness.
@@ -27,16 +28,11 @@ search. Proving it correct once unlocks two things at once:
   Coloring` and friends) runs the solver inside the target function and
   discharges its correctness proof via `cdcl_sound`/`cdcl_complete`.
 
-The full proof (soundness of unit propagation + learning, completeness
-of the search with restarts) is long and hard: CreuSAT itself is
-imperative code verified via Hoare-logic assertions and invariants
-(https://github.com/sarsko/CreuSAT), and our Lean proof will follow the
-same invariant structure. Until that proof lands, correctness is
-postulated by the temporary axioms `cdcl_correct` (reported answers)
-and `cdcl_fuel_suffices` (eventual decision) below. The public total
-solver's guarantees still depend on these assumptions. Regression tests
-exercise incomplete analysis, restart progress, and model checking;
-they do not replace a proof of the solver invariants.
+The internal modules under `Lynth.Sat.Proof` prove reported-answer
+correctness and eventual decision for the original watched-literal solver.
+They establish the propagation, learning, backjumping, branching, and restart
+invariants used by the two theorems below. The public total solver derives
+its guarantees from these proofs.
 
 The intended proof obligations are:
 
@@ -56,22 +52,23 @@ The intended proof obligations are:
   decisions: `getNext` falls back to an unrestricted pass
   (`Lynth.Sat.Watch.getNext`, "so models stay complete"), so no
   satisfying assignment is ever cut off, whatever `branch` holds.
-  Fuel/restarts only bound the search: the axiom claims nothing about
-  `none` (unknown) results, only that a *reported* UNSAT is genuine.
+  Fuel/restarts only bound each search: reported-answer correctness makes
+  no claim about `none` (unknown), while eventual decision supplies a
+  sufficiently large fuel budget.
 -/
 namespace Lynth.Sat
 
-/-- TEMPORARY AXIOM — solver correctness (soundness + completeness).
-To be proven from the `Watch` implementation (CreuSAT invariant
-structure) once the campaign allows; until then every verified-solver
-proof bottoms out here. The invariant proof remains to be supplied. -/
-axiom cdcl_correct (cnf : CNF) (fuel restartBase : Nat)
+/-- Reported-answer correctness of the original watched-literal solver. -/
+theorem cdcl_correct (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) :
   (∀ m : Assignment,
     (Cdcl.cdclSolve cnf fuel restartBase branch).result = some (.sat m) →
     checkSat cnf m = true) ∧
   ((Cdcl.cdclSolve cnf fuel restartBase branch).result = some .unsat →
-    ∀ a : Assignment, checkSat cnf a = false)
+    ∀ a : Assignment, checkSat cnf a = false) := by
+  constructor
+  · exact cdcl_sat_sound_independent cnf fuel restartBase branch
+  · exact cdcl_unsat_sound_verified cnf fuel restartBase branch
 
 /-- Soundness: a reported model genuinely satisfies the input. -/
 theorem cdcl_sound (cnf : CNF) (fuel restartBase : Nat)
@@ -101,13 +98,15 @@ Total (structural match, no recursion). -/
   | n + 1 =>
     (Cdcl.cdclSolve cnf (Nat.max fuel 1 * 2 ^ (n + 1)) restartBase branch).result
 
-/-- TEMPORARY AXIOM #2 — fuel sufficiency, uniform over all CNFs.
-Finite search space plus complete search imply some doubling level
-decides every input. Discharged later by the real completeness proof,
-together with axiom #1. -/
-axiom cdcl_fuel_suffices (cnf : CNF) (fuel restartBase : Nat)
+/-- Some doubling level decides every input, uniformly over all CNFs. -/
+theorem cdcl_fuel_suffices (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) :
-    ∃ caps, (cdclLoop cnf fuel restartBase branch caps) ≠ none
+    ∃ caps, (cdclLoop cnf fuel restartBase branch caps) ≠ none := by
+  obtain ⟨caps, hc⟩ := Proof.cdcl_doubling_decides cnf fuel restartBase branch
+  refine ⟨caps, ?_⟩
+  cases caps with
+  | zero => simpa only [cdclLoop, Nat.pow_zero, Nat.mul_one] using hc
+  | succ n => exact hc
 
 /-- Return the first successful result, together with its originating
 step. The search bound occurs only in proofs and is erased at runtime:
@@ -141,7 +140,7 @@ with `Nat.find` and then rerunning it, this retains the deciding result. -/
     (by exact cdcl_fuel_suffices cnf fuel restartBase branch)).val
 
 /-- Loop soundness at any level (every level is one exact solver run,
-so this is just axiom #1 after casing the level). -/
+so this follows from `cdcl_correct` after casing the level). -/
 theorem cdclLoop_sound (cnf : CNF) (fuel restartBase : Nat)
     (branch : Std.HashSet Nat) (caps : Nat) (m : Assignment)
     (h : (cdclLoop cnf fuel restartBase branch caps)
