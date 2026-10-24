@@ -36,9 +36,8 @@ def valid10x10 (s : starBattle10x10_Board) : Prop :=
     (c1.val : Int) - c2.val ∈ ([-1, 0, 1] : List Int) →
     ¬(s r1 c1 ∧ s r2 c2))
 
-set_option maxHeartbeats 239480 in
+set_option maxHeartbeats 216120 in
 -- 3. Solved board synthesis & verification using lynth
-set_option maxHeartbeats 10000000 in
 def solveStarBattle10x10 : { s : starBattle10x10_Board // valid10x10 s } := by
   lynth
 /-- info: 'solveStarBattle10x10' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -55,11 +55,7 @@ def sudokuInkalaSolver :
     { solver : PartialBoard → Option Board //
       CorrectSudokuSolver solver } := by
   lynth
-/-- info: 'FinDomain.Meta.sudokuInkalaSolver' depends on axioms: [propext,
- Classical.choice,
- Quot.sound,
- Lynth.Sat.cdcl_correct✝,
- Lynth.Sat.cdcl_fuel_suffices✝] -/
+/-- info: 'FinDomain.Meta.sudokuInkalaSolver' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms sudokuInkalaSolver
 

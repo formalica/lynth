@@ -41,13 +41,12 @@ def sudoku9Inkala_example_partial (r c : Fin 9) : Option (Fin 9) :=
   | 8, 5 => some 9 | 8, 6 => some 7
   | _, _ => none
 
-set_option maxHeartbeats 228823 in
+set_option maxHeartbeats 91063 in
 -- The generic `def solve (p : PartialBoard) : … := sorrry` in the request
 -- is not a well-posed target: for a contradictory `p` (two equal values
 -- forced into one row) no board satisfies the conjunction, so no total
 -- `solve` exists. The well-posed goal is the concrete instance below —
 -- same statement, `p := sudoku9Inkala_example_partial`.
-set_option maxHeartbeats 10000000 in
 def sudoku9inkala : { b : sudoku9Inkala_Board //
     sudoku9Inkala_valid_rows b ∧ sudoku9Inkala_valid_cols b ∧ sudoku9Inkala_valid_boxes b ∧
       sudoku9Inkala_matches_partial sudoku9Inkala_example_partial b } := by
