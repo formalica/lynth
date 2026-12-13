@@ -183,7 +183,7 @@ every call site; the driver treats it as fuel-out, never as UNSAT). -/
 
 /-- Pop one trail entry, saving its phase (CreuSAT `backstep`:
 `assignments[idx] += 2`). Returns the popped variable. -/
-@[expose] public def popTrail (s : WS) : WS × Nat :=
+@[expose, inline] public def popTrail (s : WS) : WS × Nat :=
   match s.trail.back? with
   | none => (s, 0)
   | some l =>

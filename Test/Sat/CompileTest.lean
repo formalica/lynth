@@ -221,27 +221,15 @@ example : True := by
 #guard_msgs (whitespace := lax) in
 #print axioms reqFam_complete
 
-/-- info: 'Lynth.Sat.Compile.runSolver_sound' depends on axioms: [propext,
- Classical.choice,
- Quot.sound,
-  Lynth.Sat.cdcl_correct✝,
-  Lynth.Sat.cdcl_fuel_suffices✝] -/
+/-- info: 'Lynth.Sat.Compile.runSolver_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runSolver_sound
 
-/-- info: 'Lynth.Sat.Compile.runSolver_complete' depends on axioms: [propext,
- Classical.choice,
- Quot.sound,
-  Lynth.Sat.cdcl_correct✝,
-  Lynth.Sat.cdcl_fuel_suffices✝] -/
+/-- info: 'Lynth.Sat.Compile.runSolver_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runSolver_complete
 
-/-- info: 'Lynth.Sat.Compile.runSolver_none' depends on axioms: [propext,
- Classical.choice,
- Quot.sound,
-  Lynth.Sat.cdcl_correct✝,
-  Lynth.Sat.cdcl_fuel_suffices✝] -/
+/-- info: 'Lynth.Sat.Compile.runSolver_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms runSolver_none
 

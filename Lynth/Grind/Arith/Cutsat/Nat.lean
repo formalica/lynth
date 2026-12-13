@@ -10,6 +10,7 @@ import Init.Data.Int.OfNat
 import Lynth.Grind.Simp
 import Lynth.Grind.Arith.Cutsat.ToInt
 import Lean.Meta.NatInstTesters
+import Lynth.Arith.Shared.NatToInt
 open Lean.Meta
 public section
 namespace Lean.Lynth.Grind.Arith.Cutsat
@@ -32,66 +33,21 @@ private def intIte : Expr := mkApp (mkConst ``ite [1]) Int.mkType
 /-
 **Note**: It is safe to use (the more efficient) structural instances tests here because `lynth_grind` uses the canonicalizer.
 -/
-open Structural in
-private partial def natToInt' (e : Expr) : GoalM (Expr × Expr) := do
-  match_expr e with
-  | HAdd.hAdd _ _ _ inst a b =>
-    if (← isInstHAddNat inst) then
-      let (a', h₁) ← natToInt' a
-      let (b', h₂) ← natToInt' b
-      let h := mkApp6 (mkConst ``Nat.ToInt.add_congr) a b a' b' h₁ h₂
-      return (mkIntAdd a' b', h)
-    else
-      mkNatVar e
-  | HMul.hMul _ _ _ inst a b =>
-    if (← isInstHMulNat inst) then
-      let (a', h₁) ← natToInt' a
-      let (b', h₂) ← natToInt' b
-      let h := mkApp6 (mkConst ``Nat.ToInt.mul_congr) a b a' b' h₁ h₂
-      return (mkIntMul a' b', h)
-    else
-      mkNatVar e
-  | HDiv.hDiv _ _ _ inst a b =>
-    if (← isInstHDivNat inst) then
-      let (a', h₁) ← natToInt' a
-      let (b', h₂) ← natToInt' b
-      let h := mkApp6 (mkConst ``Nat.ToInt.div_congr) a b a' b' h₁ h₂
-      return (mkIntDiv a' b', h)
-    else
-      mkNatVar e
-  | HMod.hMod _ _ _ inst a b =>
-    if (← isInstHModNat inst) then
-      let (a', h₁) ← natToInt' a
-      let (b', h₂) ← natToInt' b
-      let h := mkApp6 (mkConst ``Nat.ToInt.mod_congr) a b a' b' h₁ h₂
-      return (mkIntMod a' b', h)
-    else
-      mkNatVar e
-  | OfNat.ofNat _ _ _ =>
-    if let some n ← getNatValue? e then
-      let h := mkApp (mkConst ``Nat.ToInt.natCast_ofNat) e
-      return (mkIntLit n, h)
-    else
-      mkNatVar e
-  | HPow.hPow _ _ _ inst a k =>
-    if (← isInstHPowNat inst) then
-      let (a', h₁) ← natToInt' a
-      let h := mkApp4 (mkConst ``Nat.ToInt.pow_congr) a k a' h₁
-      return (mkIntPowNat a' k, h)
-    else
-      mkNatVar e
-  | Fin.val n a =>
-    let type ← shareCommon (mkApp (mkConst ``Fin) n)
-    if let some (a', h) ← toInt? a type then
-      let h := mkApp4 (mkConst ``Nat.ToInt.finVal) n a a' h
-      return (a' , h)
-    else
-      -- `n` is not a numeral, but we can still assert `e < n`
-      let alreadyProcessed := (← get').natToIntMap.contains { expr := e }
-      let r ← mkNatVar e
-      unless alreadyProcessed do pushNewFact <| mkApp2 (mkConst ``Fin.isLt) n a
-      return r
-  | _ => mkNatVar e
+private def natToInt' (e : Expr) : GoalM (Expr × Expr) :=
+  Lynth.Arith.Shared.natToInt {
+    onVariable := mkNatVar
+    finValue := fun e n a => do
+      let type ← shareCommon (mkApp (mkConst ``Fin) n)
+      if let some (a', h) ← toInt? a type then
+        let h := mkApp4 (mkConst ``Nat.ToInt.finVal) n a a' h
+        return (a' , h)
+      else
+        -- `n` is not a numeral, but we can still assert `e < n`
+        let alreadyProcessed := (← get').natToIntMap.contains { expr := e }
+        let r ← mkNatVar e
+        unless alreadyProcessed do pushNewFact <| mkApp2 (mkConst ``Fin.isLt) n a
+        return r
+  } e
 
 /--
 Given `a : Nat`, returns `(a', h)` such that `a' : Int`, and `h : NatCast.natCast a = a'`

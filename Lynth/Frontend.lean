@@ -12,6 +12,10 @@ meta import all Lynth.FinSearch.Procedure
 import all Lynth.FinSearch.Procedure
 meta import all Lynth.FinSearch.ListInfer
 import all Lynth.FinSearch.ListInfer
+meta import all Lynth.Finite.Procedure
+import all Lynth.Finite.Procedure
+meta import all Lynth.Finite.WordProcedure
+import all Lynth.Finite.WordProcedure
 meta import all Lynth.Euf.Procedure
 import all Lynth.Euf.Procedure
 meta import all Lynth.Egraph.Procedure
@@ -69,6 +73,8 @@ def dispatch : TacticM Unit := do
     ("finsearch", Lynth.FinSearch.Procedure.run),
     ("listsynth", Lynth.FinSearch.ListInfer.run),
     ("witness", Lynth.Witness.run),
+    ("finite", Lynth.Finite.Procedure.run),
+    ("word", Lynth.Finite.WordProcedure.run),
     ("euf", Lynth.Euf.Procedure.run),
     ("egraph", Lynth.Egraph.Procedure.run),
     ("quant", Lynth.Quant.Procedure.run),

@@ -1,7 +1,7 @@
 -- Total doubling-loop solver: evaluation tests plus soundness /
 -- completeness corollaries with pinned axiom dependencies.
--- Every proof here must bottom out in the two temporary solver axioms
--- (plus core axioms) — never `sorryAx`, never native evaluation.
+-- Every proof here uses the proved solver interface and core axioms —
+-- never `sorryAx`, temporary solver axioms, or native evaluation.
 module
 public import Lynth
 
@@ -30,7 +30,7 @@ public theorem sound_use (m : Assignment)
     (h : solveTotal [[1], [2]] 100 10 ∅ = .sat m) :
     checkSat [[1], [2]] m = true :=
   solveTotal_sound _ _ _ _ m h
-/-- info: 'sound_use' depends on axioms: [propext, Classical.choice, Quot.sound, _private.Lynth.Sat.Verified.0.Lynth.Sat.cdcl_correct, _private.Lynth.Sat.Verified.0.Lynth.Sat.cdcl_fuel_suffices] -/
+/-- info: 'sound_use' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms sound_use
 
@@ -40,6 +40,6 @@ public theorem complete_use (a : Assignment)
     (h : solveTotal [[1], [-1]] 100 10 ∅ = .unsat) :
     checkSat [[1], [-1]] a = false :=
   solveTotal_complete _ _ _ _ a h
-/-- info: 'complete_use' depends on axioms: [propext, Classical.choice, Quot.sound, _private.Lynth.Sat.Verified.0.Lynth.Sat.cdcl_correct, _private.Lynth.Sat.Verified.0.Lynth.Sat.cdcl_fuel_suffices] -/
+/-- info: 'complete_use' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms complete_use
